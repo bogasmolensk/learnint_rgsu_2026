@@ -1,0 +1,7 @@
+$kind: http-request
+name: "Ошибка параметра: кривой формат даты"
+url: http://localhost:8080/api/v1/requests?from=ne-data
+method: GET
+queryParams:
+  from: ne-data
+order: 9000

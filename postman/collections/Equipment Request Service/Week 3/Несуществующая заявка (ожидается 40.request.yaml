@@ -1,0 +1,5 @@
+$kind: http-request
+name: Несуществующая заявка (ожидается 404)
+url: ""
+method: GET
+order: 5000

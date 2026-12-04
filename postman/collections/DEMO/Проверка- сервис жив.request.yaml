@@ -1,0 +1,5 @@
+$kind: http-request
+name: "Проверка: сервис жив"
+url: http://localhost:8080/ping
+method: GET
+order: 1000

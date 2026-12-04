@@ -1,0 +1,13 @@
+$kind: http-request
+name: "Пётр: одобряет чужую заявку"
+url: http://localhost:8080/api/v1/requests/1/approve
+method: POST
+body:
+  type: json
+  content: '{"version":2}'
+auth:
+  type: basic
+  credentials:
+    username: appr_one
+    password: demo-appr1
+order: 8000
