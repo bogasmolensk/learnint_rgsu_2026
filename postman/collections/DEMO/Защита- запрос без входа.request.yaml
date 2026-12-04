@@ -1,0 +1,5 @@
+$kind: http-request
+name: "Защита: запрос без входа"
+url: http://localhost:8080/api/v1/requests/1
+method: GET
+order: 10000

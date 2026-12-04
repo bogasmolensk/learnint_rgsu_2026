@@ -1,0 +1,9 @@
+$kind: http-request
+name: Сортировка по id возр. + проверка стабильного порядка между страницами
+url: http://localhost:8080/api/v1/requests?sort=id,asc&page=0&size=2
+method: GET
+queryParams:
+  sort: id,asc
+  page: "0"
+  size: "2"
+order: 5000

@@ -1,0 +1,7 @@
+$kind: http-request
+name: "Ошибка параметра: неизвестный статус"
+url: http://localhost:8080/api/v1/requests?status=FOO
+method: GET
+queryParams:
+  status: FOO
+order: 7000

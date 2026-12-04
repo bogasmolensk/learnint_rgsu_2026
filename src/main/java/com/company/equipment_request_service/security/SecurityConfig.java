@@ -23,8 +23,12 @@ public class SecurityConfig {
         http
                 .csrf(csrf -> csrf.disable())                 // для stateless API + Basic CSRF не нужен (нет cookie-сессии)
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/ping").permitAll()     // технический эндпоинт открыт: curl /ping без пароля
-                        .anyRequest().authenticated()             // всё остальное требует входа -> иначе 401 от фильтра
+                        .requestMatchers(
+                                "/ping",
+                                "/actuator/health", "/actuator/health/**",
+                                "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html"
+                        ).permitAll()
+                        .anyRequest().authenticated()
                 )
                 .exceptionHandling(ex -> ex.authenticationEntryPoint((req, res, authEx) -> {
                     res.setStatus(401);
