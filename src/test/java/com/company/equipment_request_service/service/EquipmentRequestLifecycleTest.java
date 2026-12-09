@@ -4,6 +4,7 @@ import com.company.equipment_request_service.dto.ActionVersionDto;
 import com.company.equipment_request_service.dto.RejectRequestDto;
 import com.company.equipment_request_service.dto.RequestDetailDto;
 import com.company.equipment_request_service.entity.*;
+import com.company.equipment_request_service.outbox.OutboxRecorder;
 import com.company.equipment_request_service.repository.EquipmentRequestRepository;
 import com.company.equipment_request_service.repository.RequestStatusHistoryRepository;
 import com.company.equipment_request_service.repository.UserRepository;
@@ -32,12 +33,13 @@ class EquipmentRequestLifecycleTest {
     @Mock UserRepository userRepo;
     @Mock RequestStatusHistoryRepository historyRepo;
     @Mock CurrentUserProvider currentUserProvider;
+    @Mock OutboxRecorder outbox;
 
     EquipmentRequestService service;
 
     @BeforeEach
     void setUp() {
-        service = new EquipmentRequestService(requestRepo, userRepo, historyRepo, currentUserProvider);
+        service = new EquipmentRequestService(requestRepo, userRepo, historyRepo, currentUserProvider, outbox);
     }
 
     private User user() {
@@ -69,27 +71,30 @@ class EquipmentRequestLifecycleTest {
         assertThat(submit.status()).isEqualTo(RequestStatus.UNDER_REVIEW);
         verify(requestRepo).saveAndFlush(r);
         verify(historyRepo).save(any(RequestStatusHistory.class));
+        verify(outbox).record(any());
     }
 
     @Test void approve_fromUnderReview_ok() {
         EquipmentRequest r = req(RequestStatus.UNDER_REVIEW, 1);
-        stubSuccess(r); // Сначала базовая настройка (создаст EMPLOYEE id=1)
+        stubSuccess(r);
         when(currentUserProvider.currentUser()).thenReturn(new CurrentUser(999L, UserRole.APPROVER));
         RequestDetailDto approve = service.approve(10L, new ActionVersionDto(1));
         assertThat(approve.status()).isEqualTo(RequestStatus.APPROVED);
         verify(requestRepo).saveAndFlush(r);
         verify(historyRepo).save(any(RequestStatusHistory.class));
+        verify(outbox).record(any());
     }
 
     @Test void reject_fromUnderReview_savesComment() {
         EquipmentRequest r = req(RequestStatus.UNDER_REVIEW, 1);
-        stubSuccess(r); // Сначала базовая настройка
+        stubSuccess(r);
         when(currentUserProvider.currentUser()).thenReturn(new CurrentUser(999L, UserRole.APPROVER));
         RequestDetailDto reject = service.reject(10L, new RejectRequestDto("bad", 1));
         assertThat(reject.status()).isEqualTo(RequestStatus.REJECTED);
         assertThat(reject.decisionComment()).isEqualTo("bad");
         verify(requestRepo).saveAndFlush(r);
         verify(historyRepo).save(any(RequestStatusHistory.class));
+        verify(outbox).record(any());
     }
 
     @Test void cancel_fromDraft_ok() {
@@ -98,6 +103,7 @@ class EquipmentRequestLifecycleTest {
         assertThat(cancel.status()).isEqualTo(RequestStatus.CANCELLED);
         verify(requestRepo).saveAndFlush(r);
         verify(historyRepo).save(any(RequestStatusHistory.class));
+        verify(outbox).record(any());
     }
 
     @Test void cancel_fromUnderReview_ok() {
@@ -106,6 +112,7 @@ class EquipmentRequestLifecycleTest {
         assertThat(cancel.status()).isEqualTo(RequestStatus.CANCELLED);
         verify(requestRepo).saveAndFlush(r);
         verify(historyRepo).save(any(RequestStatusHistory.class));
+        verify(outbox).record(any());
     }
 
     @Test void submit_fromUnderReview_blocked() {
@@ -116,6 +123,7 @@ class EquipmentRequestLifecycleTest {
                 .isInstanceOf(InvalidStatusTransitionException.class);
         verify(requestRepo, never()).saveAndFlush(any());
         verify(historyRepo, never()).save(any());
+        verify(outbox, never()).record(any());
         assertThat(r.getStatus()).isEqualTo(RequestStatus.UNDER_REVIEW);
     }
 
@@ -127,6 +135,7 @@ class EquipmentRequestLifecycleTest {
                 .isInstanceOf(InvalidStatusTransitionException.class);
         verify(requestRepo, never()).saveAndFlush(any());
         verify(historyRepo, never()).save(any());
+        verify(outbox, never()).record(any());
         assertThat(r.getStatus()).isEqualTo(RequestStatus.DRAFT);
     }
 
@@ -138,6 +147,7 @@ class EquipmentRequestLifecycleTest {
                 .isInstanceOf(InvalidStatusTransitionException.class);
         verify(requestRepo, never()).saveAndFlush(any());
         verify(historyRepo, never()).save(any());
+        verify(outbox, never()).record(any());
         assertThat(r.getStatus()).isEqualTo(RequestStatus.DRAFT);
     }
 
@@ -149,6 +159,7 @@ class EquipmentRequestLifecycleTest {
                 .isInstanceOf(InvalidStatusTransitionException.class);
         verify(requestRepo, never()).saveAndFlush(any());
         verify(historyRepo, never()).save(any());
+        verify(outbox, never()).record(any());
         assertThat(r.getStatus()).isEqualTo(RequestStatus.APPROVED);
     }
 }
