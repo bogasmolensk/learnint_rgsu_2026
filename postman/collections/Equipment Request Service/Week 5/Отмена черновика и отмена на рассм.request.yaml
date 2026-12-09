@@ -1,0 +1,8 @@
+$kind: http-request
+name: Отмена черновика и отмена на рассмотрении
+url: http://localhost:8080/api/v1/requests/28/cancel
+method: POST
+body:
+  type: json
+  content: '{"version":0}'
+order: 5000

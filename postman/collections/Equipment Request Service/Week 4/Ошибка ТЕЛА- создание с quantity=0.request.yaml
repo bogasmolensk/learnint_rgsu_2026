@@ -1,0 +1,8 @@
+$kind: http-request
+name: "Ошибка ТЕЛА: создание с quantity=0"
+url: http://localhost:8080/api/v1/requests
+method: POST
+body:
+  type: json
+  content: '{ "equipmentName": "Keyboard", "quantity": 0, "justification": "test" }'
+order: 13000
