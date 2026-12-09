@@ -2,7 +2,9 @@ package com.company.equipment_request_service.service;
 
 import com.company.equipment_request_service.dto.*;
 import com.company.equipment_request_service.entity.*;
+import com.company.equipment_request_service.event.RequestStatusChangedEvent;
 import com.company.equipment_request_service.lifecycle.RequestLifecyclePolicy;
+import com.company.equipment_request_service.outbox.OutboxRecorder;
 import com.company.equipment_request_service.repository.EquipmentRequestRepository;
 import com.company.equipment_request_service.repository.RequestStatusHistoryRepository;
 import com.company.equipment_request_service.repository.UserRepository;
@@ -26,38 +28,41 @@ import java.util.Set;
 import java.time.Instant;
 
 @Service
-
 public class EquipmentRequestService {
 
     private final EquipmentRequestRepository requestRepo;
     private final UserRepository userRepo;
     private final RequestStatusHistoryRepository historyRepo;
     private final CurrentUserProvider currentUserProvider;
-
+    private final OutboxRecorder outbox;
 
     public EquipmentRequestService(
             EquipmentRequestRepository requestRepo,
             UserRepository userRepo,
             RequestStatusHistoryRepository historyRepo,
-            CurrentUserProvider currentUserProvider
+            CurrentUserProvider currentUserProvider,
+            OutboxRecorder outbox
     ) {
         this.requestRepo = requestRepo;
         this.userRepo = userRepo;
         this.historyRepo = historyRepo;
         this.currentUserProvider = currentUserProvider;
+        this.outbox = outbox;
+    }
+
+    private void assertVisibleToUser(EquipmentRequest r, CurrentUser cu) {
+        if (cu.role() == UserRole.EMPLOYEE && !r.getAuthor().getId().equals(cu.id())) {
+            throw new RequestNotFoundException(r.getId());
+        }
     }
 
     @Transactional
-
     public RequestDetailDto create(CreateRequestDto dto) {
-        // 1. Получаем текущего пользователя из провайдера (не из запроса!)
         CurrentUser cu = currentUserProvider.currentUser();
 
-        // 2. Загружаем пользователя из БД (проверка, что он существует)
         User author = userRepo.findById(cu.id())
                 .orElseThrow(() -> new CurrentUserNotFoundException(cu.id()));
 
-        // 3. Создаём сущность
         EquipmentRequest r = new EquipmentRequest();
         r.setAuthor(author);
         r.setEquipmentName(dto.equipmentName());
@@ -69,46 +74,44 @@ public class EquipmentRequestService {
         r.setCreatedAt(now);
         r.setUpdatedAt(now);
 
-        // 4. Сохраняем
         EquipmentRequest saved = requestRepo.save(r);
         recordStatusHistory(saved, author, null, RequestStatus.DRAFT, null);
 
-        // 5. Маппим в DTO
         return RequestDetailDto.from(saved);
     }
 
     @Transactional(readOnly = true)
-
     public RequestDetailDto getById(Long id) {
         EquipmentRequest r = requestRepo.findById(id)
                 .orElseThrow(() -> new RequestNotFoundException(id));
 
+        CurrentUser cu = currentUserProvider.currentUser();
+        assertVisibleToUser(r, cu);
         return RequestDetailDto.from(r);
     }
 
     @Transactional
-
     public RequestDetailDto update(Long id, UpdateRequestDto dto) {
         EquipmentRequest r = loadAndCheckVersion(id, dto.version());
 
-        RequestLifecyclePolicy.assertAllowed(RequestLifecyclePolicy.Action.EDIT, r.getStatus());
-
         CurrentUser cu = currentUserProvider.currentUser();
-        if (!r.getAuthor().getId().equals(cu.id())) {
-            throw new ForbiddenException("Изменять заявку может только её автор");  // 403
+        assertVisibleToUser(r, cu);
+        if (cu.role() == UserRole.APPROVER && !r.getAuthor().getId().equals(cu.id())) {
+            throw new ForbiddenException("Ответственный не может редактировать чужую заявку");
         }
 
+        RequestLifecyclePolicy.assertAllowed(RequestLifecyclePolicy.Action.EDIT, r.getStatus());
         if (dto.equipmentName() != null && !dto.equipmentName().isBlank()) r.setEquipmentName(dto.equipmentName());
         if (dto.quantity() != null) r.setQuantity(dto.quantity());
         if (dto.justification() != null && !dto.justification().isBlank()) r.setJustification(dto.justification());
         r.setUpdatedAt(Instant.now());
 
         try {
-            EquipmentRequest saved = requestRepo.saveAndFlush(r);  // flush сразу, поймать конфликт здесь
+            EquipmentRequest saved = requestRepo.saveAndFlush(r);
             return RequestDetailDto.from(saved);
         } catch (ObjectOptimisticLockingFailureException e) {
             throw new VersionConflictException(
-                    "Заявка была изменена другим пользователем. Обновите данные и повторите.");  // 409
+                    "Заявка была изменена другим пользователем. Обновите данные и повторите.");
         }
     }
 
@@ -117,15 +120,13 @@ public class EquipmentRequestService {
 
         Specification<EquipmentRequest> spec = Specification.where(null);
 
-        // 1. scope / фильтр по автору по РОЛИ из провайдера (не из запроса!)
         CurrentUser cu = currentUserProvider.currentUser();
         if (cu.role() == UserRole.EMPLOYEE) {
-            // Сотрудник видит ТОЛЬКО свои
             spec = spec.and(EquipmentRequestSpecifications.byAuthor(cu.id()));
-        } else { // APPROVER
+        } else {
             String scope = (c.scope() == null || c.scope().isBlank()) ? "all" : c.scope().trim().toLowerCase();
             switch (scope) {
-                case "all"     -> { /* без фильтра по автору */ }
+                case "all"     -> { }
                 case "mine"    -> spec = spec.and(EquipmentRequestSpecifications.byAuthor(cu.id()));
                 case "pending" -> spec = spec.and(EquipmentRequestSpecifications.pendingFor(cu.id()));
                 default -> throw new BadRequestException("INVALID_SCOPE",
@@ -134,7 +135,6 @@ public class EquipmentRequestService {
             }
         }
 
-        // 2. фильтр по статусу: парсим строку в enum
         if (c.status() != null && !c.status().isBlank()) {
             RequestStatus status;
             try {
@@ -148,7 +148,6 @@ public class EquipmentRequestService {
             spec = spec.and(EquipmentRequestSpecifications.byStatus(status));
         }
 
-        // 3. диапазон дат: парсим from/to
         Instant from = parseInstantOrThrow(c.from(), "from");
         Instant to   = parseInstantOrThrow(c.to(),   "to");
         if (from != null && to != null && from.isAfter(to)) {
@@ -164,7 +163,6 @@ public class EquipmentRequestService {
             spec = spec.and(EquipmentRequestSpecifications.byCreatedBetween(Instant.MIN, to));
         }
 
-        // 4. пагинация: page>=0, 1<=size<=100, дефолты 0/20
         int page = (c.page() == null) ? 0 : c.page();
         int size = (c.size() == null) ? 20 : c.size();
         List<FieldErrorDto> pageErrors = new ArrayList<>();
@@ -177,11 +175,9 @@ public class EquipmentRequestService {
                     pageErrors);
         }
 
-        // 5. сортировка
         Sort sort = buildSort(c.sort());
         Pageable pageable = PageRequest.of(page, size, sort);
 
-        // 6. выполнение ОДНИМ запросом в БД: фильтр+пагинация+сортировка вместе
         Page<EquipmentRequest> result = requestRepo.findAll(spec, pageable);
 
         Page<RequestListItemDto> mapped = result.map(RequestListItemDto::from);
@@ -208,10 +204,22 @@ public class EquipmentRequestService {
         return changeStatus(id, dto.version(), RequestLifecyclePolicy.Action.CANCEL, null);
     }
 
+    @Transactional(readOnly = true)
+    public List<HistoryItemDto> getHistory(Long requestId) {
+        EquipmentRequest r = requestRepo.findById(requestId)
+                .orElseThrow(() -> new RequestNotFoundException(requestId));
+        CurrentUser cu = currentUserProvider.currentUser();
+        assertVisibleToUser(r, cu);
+        return historyRepo.findByRequestIdOrderByCreatedAtAscIdAsc(requestId)
+                .stream()
+                .map(HistoryItemDto::from)
+                .toList();
+    }
+
     private Instant parseInstantOrThrow(String value, String field) {
-        if (value == null || value.isBlank()) return null;       // фильтр не применяется
+        if (value == null || value.isBlank()) return null;
         try {
-            return Instant.parse(value.trim());                  // ожидает 2026-10-12T15:30:00Z
+            return Instant.parse(value.trim());
         } catch (DateTimeParseException e) {
             throw new BadRequestException("INVALID_DATE_FORMAT",
                     "Некорректный формат даты в параметре " + field + ": '" + value + "'",
@@ -226,7 +234,6 @@ public class EquipmentRequestService {
         if (sortParam == null || sortParam.isBlank()) {
             base = Sort.by(Sort.Direction.DESC, "createdAt");
         } else {
-            // -1 = не выбрасывать хвостовые пустые строки, иначе "?" даёт пустой массив и падает parts[0]
             String[] parts = sortParam.trim().split(",", -1);
 
             if (parts.length > 2) {
@@ -293,7 +300,7 @@ public class EquipmentRequestService {
         RequestStatusHistory h = new RequestStatusHistory();
         h.setRequest(request);
         h.setChangedBy(changedBy);
-        h.setPreviousStatus(previousStatus);   // при создании = null
+        h.setPreviousStatus(previousStatus);
         h.setNewStatus(newStatus);
         h.setComment(comment);
         h.setCreatedAt(Instant.now());
@@ -306,34 +313,56 @@ public class EquipmentRequestService {
             RequestLifecyclePolicy.Action action,
             String comment
     ) {
-        // 1. Загрузка + явная проверка присланной версии.
         EquipmentRequest r = loadAndCheckVersion(id, requestedVersion);
 
-        // 2. Запоминаем, откуда уходим, нужно и для матрицы, и для истории.
         RequestStatus previousStatus = r.getStatus();
 
-        // 3. проверка «можно ли» вызов матрицы отовсюду.
+        CurrentUser cu = currentUserProvider.currentUser();
+        assertVisibleToUser(r, cu);
+
+        switch (action) {
+            case SUBMIT, CANCEL -> {
+                if (!r.getAuthor().getId().equals(cu.id())) {
+                    throw new ForbiddenException("Отправлять и отменять может только создатель заявки");
+                }
+            }
+            case APPROVE, REJECT -> {
+                if (cu.role() != UserRole.APPROVER) {
+                    throw new ForbiddenException("Решение принимает только ответственный");
+                }
+                if (r.getAuthor().getId().equals(cu.id())) {
+                    throw new ForbiddenException("Ответственный не может рассматривать собственную заявку");
+                }
+            }
+            case EDIT -> { }
+        }
+
         RequestLifecyclePolicy.assertAllowed(action, previousStatus);
 
-        // 4. Куда идём, тоже берём из матрицы.
         RequestStatus nextStatus = RequestLifecyclePolicy.targetStatus(action);
 
-        // 5. Кто меняет, грузим реального User для истории.
-        CurrentUser cu = currentUserProvider.currentUser();
         User changedBy = userRepo.findById(cu.id())
                 .orElseThrow(() -> new CurrentUserNotFoundException(cu.id()));
 
-        // 6. Мутируем сущность: статус + дата изменения.
         r.setStatus(nextStatus);
         r.setUpdatedAt(Instant.now());
         if (action == RequestLifecyclePolicy.Action.REJECT) {
             r.setDecisionComment(comment);
         }
 
-        // 7. Сохраняем и пишем историю в той же транзакции.
         try {
             EquipmentRequest saved = requestRepo.saveAndFlush(r);
             recordStatusHistory(saved, changedBy, previousStatus, nextStatus, comment);
+
+            // НЕДЕЛЯ 10: событие в outbox — в ТОЙ ЖЕ транзакции, что статус и история.
+            // Запрещённый переход выше уже бросил исключение, сюда не дошли.
+            // Откат транзакции откатит и эту запись.
+            outbox.record(RequestStatusChangedEvent.of(
+                    saved.getId(),
+                    saved.getAuthor().getId(),
+                    previousStatus.name(),
+                    nextStatus.name()));
+
             return RequestDetailDto.from(saved);
         } catch (ObjectOptimisticLockingFailureException e) {
             throw new VersionConflictException(

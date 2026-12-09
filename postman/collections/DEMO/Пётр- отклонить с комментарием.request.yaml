@@ -1,0 +1,13 @@
+$kind: http-request
+name: "Пётр: отклонить с комментарием"
+url: http://localhost:8080/api/v1/requests/2/reject
+method: POST
+body:
+  type: json
+  content: '{"version":1,"comment":"Нет бюджета на принтер"}'
+auth:
+  type: basic
+  credentials:
+    username: appr_one
+    password: demo-appr1
+order: 15000

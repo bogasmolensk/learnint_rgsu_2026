@@ -1,0 +1,13 @@
+$kind: http-request
+url: http://localhost:8080/api/v1/requests/1
+method: PATCH
+body:
+  type: json
+  content: "{\r
+
+    \  \"quantity\": 3,\r
+
+    \  \"version\": 0\r
+
+    }"
+order: 3000

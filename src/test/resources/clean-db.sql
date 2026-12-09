@@ -1,0 +1,1 @@
+TRUNCATE TABLE request_status_history, event_outbox, equipment_requests RESTART IDENTITY CASCADE;
