@@ -7,13 +7,14 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.jdbc.Sql;
 import org.testcontainers.containers.PostgreSQLContainer;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "app.events.topic-auto-create=false",
+        "app.outbox.initial-delay-ms=3600000"
+})
 @AutoConfigureMockMvc
 @Sql(scripts = "/clean-db.sql", executionPhase = Sql.ExecutionPhase.BEFORE_TEST_METHOD)
 public abstract class BaseIntegrationTest {
 
-    // Один контейнер на весь прогон: стартует один раз при загрузке класса
-    // и живёт до конца JVM. Ryuk удалит его после завершения тестов.
     static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>("postgres:16-alpine");
 
@@ -21,7 +22,6 @@ public abstract class BaseIntegrationTest {
         POSTGRES.start();
     }
 
-    // Все контексты Spring (и кэшированные, и новые) получают один и тот же живой адрес
     @DynamicPropertySource
     static void overrideDatasource(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);

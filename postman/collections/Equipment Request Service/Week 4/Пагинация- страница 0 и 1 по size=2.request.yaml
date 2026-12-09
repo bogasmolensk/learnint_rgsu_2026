@@ -1,0 +1,8 @@
+$kind: http-request
+name: "Пагинация: страница 0 и 1 по size=2"
+url: http://localhost:8080/api/v1/requests?page=0&size=2
+method: GET
+queryParams:
+  page: "0"
+  size: "2"
+order: 4000

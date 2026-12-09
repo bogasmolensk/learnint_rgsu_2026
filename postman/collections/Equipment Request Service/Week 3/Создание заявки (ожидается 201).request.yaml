@@ -1,0 +1,15 @@
+$kind: http-request
+url: http://localhost:8080/api/v1/requests
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \  \"equipmentName\": \"Монитор 27\",\r
+
+    \  \"quantity\": 2,\r
+
+    \  \"justification\": \"Для нового сотрудника\"\r
+
+    }\r\n"
+order: 1000

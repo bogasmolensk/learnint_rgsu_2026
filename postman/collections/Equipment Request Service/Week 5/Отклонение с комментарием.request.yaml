@@ -1,0 +1,7 @@
+$kind: http-request
+url: http://localhost:8080/api/v1/requests/28/reject
+method: POST
+body:
+  type: json
+  content: '{"comment":"Недостаточно обоснования","version":1}'
+order: 4000
