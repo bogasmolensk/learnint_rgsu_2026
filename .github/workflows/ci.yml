@@ -22,3 +22,6 @@ jobs:
 
       - name: Build and run tests
         run: mvn --batch-mode clean test
+
+      - name: Test log-service
+        run: mvn -B -f log-service/pom.xml clean test
